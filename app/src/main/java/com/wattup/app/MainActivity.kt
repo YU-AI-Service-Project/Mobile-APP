@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private var preview: PreviewMap? = null
     private var filter = NearbyFilter()
     private var listMode = false
+    private var mapFullscreen = false
     private var backRegistered = false
     private val internalBack by lazy { android.window.OnBackInvokedCallback { returnToPreviousView() } }
     private var locationMessage = ""
@@ -71,7 +72,7 @@ class MainActivity : Activity() {
     private var recommendationNotice = ""
     private val source: StationSource by lazy {
         val url = getString(R.string.wattup_api_base_url)
-        if (url.isBlank()) NearbySource(applicationContext) else HttpStationSource(url, demoForecast = resources.getBoolean(R.bool.demo_server_forecast))
+        if (url.isBlank()) NearbySource(applicationContext) else HttpStationSource(url, allowLocalHttp = resources.getBoolean(R.bool.allow_local_http))
     }
     private val guestLibrary by lazy { GuestLibrary(this) }
     private val manager by lazy { getSystemService(LOCATION_SERVICE) as LocationManager }
@@ -144,15 +145,16 @@ class MainActivity : Activity() {
         show(R.id.detail_counts, if (stale || !row.countsReliable) "현재 대수 확인 필요" else counts)
         val units = detail.chargers.joinToString("\n") { it.label(now, stale) }.ifEmpty { "정보 없음" }
         show(R.id.detail_units, "충전기별 상태\n$units")
+        val predictionExpired = detail.predictionExpiresAt?.let { now >= it } == true
         val forecast = when {
-            stale -> "30분 후\n예측 정보 부족"
-            predictionPending -> "30분 후\n조회 중"
+            stale || predictionExpired -> "도착 시\n예측 정보 부족"
+            predictionPending -> "도착 시\n조회 중"
             else -> detail.forecastLabel
         }
         show(R.id.detail_forecast, forecast)
         val gauge = sheet.findViewById<ProgressBar>(R.id.detail_gauge)
         val percent = detail.percent
-        gauge.visibility = if (!stale && percent != null) View.VISIBLE else View.GONE
+        gauge.visibility = if (!stale && !predictionExpired && percent != null) View.VISIBLE else View.GONE
         if (percent != null) gauge.progress = percent
     }
 
@@ -171,18 +173,19 @@ class MainActivity : Activity() {
             filter = NearbyFilter(Speed.valueOf(savedInstanceState.getString("speed") ?: "ALL"),
                 savedInstanceState.getBoolean("availableOnly"), savedInstanceState.getBoolean("dcCombo"), savedInstanceState.getInt("radiusM", 3000))
             listMode = savedInstanceState.getBoolean("listMode")
+            mapFullscreen = savedInstanceState.getBoolean("mapFullscreen")
             recommendationMode = savedInstanceState.getBoolean("recommendationMode")
             openSearch()
             if (savedInstanceState.containsKey("queryLat")) {
                 search(SearchPoint(savedInstanceState.getDouble("queryLat"), savedInstanceState.getDouble("queryLon")))
-            }
+            } else if (candidateName != null) locate() else updateViewMode()
         } else {
             setContentView(R.layout.activity_guest)
             findViewById<Button>(R.id.kakao_login).setOnClickListener { showLoginOptions() }
             findViewById<Button>(R.id.google_login).setOnClickListener { showLoginOptions() }
             findViewById<Button>(R.id.browse).setOnClickListener {
                 openSearch()
-                search(candidate)
+                if (getString(R.string.wattup_api_base_url).isBlank()) search(candidate)
                 locate()
             }
         }
@@ -267,9 +270,16 @@ class MainActivity : Activity() {
     }
 
     private fun setupStationControls() {
+        findViewById<Button>(R.id.map_fullscreen).setOnClickListener {
+            mapFullscreen = !mapFullscreen
+            updateViewMode()
+        }
         findViewById<Button>(R.id.place_search).setOnClickListener { openPlaceSearch() }
         findViewById<Button>(R.id.my_page).setOnClickListener { openMyPage() }
         findViewById<ListView>(R.id.station_list).setOnItemClickListener { _, _, index, _ ->
+            rows.getOrNull(index)?.let(::openDetail)
+        }
+        findViewById<ListView>(R.id.map_station_list).setOnItemClickListener { _, _, index, _ ->
             rows.getOrNull(index)?.let(::openDetail)
         }
         val more = findViewById<Button>(R.id.filter_more)
@@ -325,23 +335,36 @@ class MainActivity : Activity() {
 
     private fun updateViewMode() {
         val mapVisible = !listMode && !recommendationMode
-        val handlesBack = !mapVisible
+        val handlesBack = !mapVisible || mapFullscreen
         if (android.os.Build.VERSION.SDK_INT >= 33 && backRegistered != handlesBack) {
-            if (mapVisible) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(internalBack)
+            if (!handlesBack) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(internalBack)
             else onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, internalBack)
             backRegistered = handlesBack
         }
         text(R.id.page_title).text = when { recommendationMode -> "Top-3 추천"; listMode -> "주변 충전소 목록"; else -> "내 주변 충전소" }
         findViewById<View>(R.id.locate).visibility = if (mapVisible) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.search).visibility = if (mapVisible && confirmed != null && candidate != confirmed) View.VISIBLE else View.GONE
-        val pending = confirmed != null && candidate != confirmed
+        val pending = candidateName == null && (candidate != confirmed || confirmedName != null)
+        findViewById<View>(R.id.search).visibility = if (mapVisible && pending) View.VISIBLE else View.GONE
+        if (confirmed == null) {
+            val prompt = "출발지를 확인하려면 내 위치를 사용하거나 지도에서 핀을 선택하세요."
+            text(R.id.result).text = prompt
+            text(R.id.recommend_status).text = prompt
+        }
         text(R.id.selection).apply {
             text = if (pending) "선택한 핀 · ${format(candidate)}" else locationMessage
-            visibility = if (mapVisible && text.isNotEmpty()) View.VISIBLE else View.GONE
+            visibility = if (mapVisible && !mapFullscreen && text.isNotEmpty()) View.VISIBLE else View.GONE
         }
         if (!mapVisible) findViewById<View>(R.id.notice).visibility = View.GONE
-        findViewById<View>(R.id.map_container).visibility = if (mapVisible) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.map_panel).visibility = if (mapVisible) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.search_chrome).visibility = if (mapFullscreen && mapVisible) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.search_navigation).visibility = if (mapFullscreen && mapVisible) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.map_list_heading).visibility = if (mapFullscreen) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.map_station_list).visibility = if (mapFullscreen) View.GONE else View.VISIBLE
+        findViewById<Button>(R.id.map_fullscreen).apply {
+            text = if (mapFullscreen) "×" else "⛶"
+            contentDescription = if (mapFullscreen) "지도 전체화면 닫기" else "지도 전체화면"
+        }
         findViewById<View>(R.id.hint).visibility = if (mapVisible) View.VISIBLE else View.GONE
         findViewById<View>(R.id.station_list).visibility = if (listMode && !recommendationMode) View.VISIBLE else View.GONE
         findViewById<View>(R.id.recommend_panel).visibility = if (recommendationMode) View.VISIBLE else View.GONE
@@ -362,8 +385,7 @@ class MainActivity : Activity() {
                 layer.addLabel(LabelOptions.from(row.id, position).setStyles(style).setClickable(true))?.let(stationLabels::add)
             }
         }
-        findViewById<ListView>(R.id.station_list).adapter =
-            object : ArrayAdapter<StationRow>(this, R.layout.station_row, rows) {
+        val adapter = object : ArrayAdapter<StationRow>(this, R.layout.station_row, rows) {
                 override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
                     val card = convertView ?: layoutInflater.inflate(R.layout.station_row, parent, false)
                     val row = getItem(position)!!
@@ -393,6 +415,8 @@ class MainActivity : Activity() {
                     return card
                 }
             }
+        findViewById<ListView>(R.id.station_list).adapter = adapter
+        findViewById<ListView>(R.id.map_station_list).adapter = adapter
     }
 
     private fun openPlaceSearch() {
@@ -464,6 +488,7 @@ class MainActivity : Activity() {
             listMode = false
             recommendationMode = false
             updateViewMode()
+            stopLocation()
             candidateName = place.name
             candidate = place.point
             renderPin(true)
@@ -496,7 +521,7 @@ class MainActivity : Activity() {
         action("로그인 옵션") { showLoginOptions() }
         action("이 기기의 즐겨찾기") { openFavorites() }
         val guide = TextView(this).apply {
-            text = "여유·혼잡·만차는 현재 상태입니다. 갱신이 지연되면 정보 확인 필요로 표시합니다. 30분 후 확률은 선택 조건의 충전기가 한 대 이상 이용 가능할 확률입니다."
+            text = "여유·혼잡·만차는 현재 상태입니다. 갱신이 지연되면 정보 확인 필요로 표시합니다. 도착 시 확률은 선택 조건의 충전기가 한 대 이상 이용 가능할 확률입니다."
             visibility = View.GONE
         }
         action("이용 가이드 펼치기 / 접기") { guide.visibility = if (guide.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
@@ -535,11 +560,11 @@ class MainActivity : Activity() {
                 val row = detail?.current?.at(now)
                 val state = row?.badge ?: "현재 상태 확인 필요"
                 val forecast = when {
-                    row == null || row.status == Availability.UNKNOWN -> "예측 정보 부족"
+                    row == null || row.status == Availability.UNKNOWN || detail.predictionExpiresAt?.let { now >= it } == true -> "도착 시 예측 정보 부족"
                     bookmark.id in awaitingPrediction -> "조회 중"
-                    else -> detail.forecastText
+                    else -> detail.forecastLabel
                 }
-                val label = "${bookmark.name}\n$state · 30분 후 $forecast"
+                val label = "${bookmark.name}\n$state · $forecast"
                 if (labels[index] != label) {
                     labels[index] = label
                     changed = true
@@ -551,11 +576,12 @@ class MainActivity : Activity() {
         favoritesTick = ::render
         dialog.setOnDismissListener { active.set(false); favoritesTick = null; favoritesWork.cancel() }
         dialog.show()
+        val origin = confirmed
         favoritesWork.submit {
             for (bookmark in favorites) {
                 if (!active.get()) break
                 val detail = try {
-                    source.favoriteDetail(bookmark) { current ->
+                    source.favoriteDetail(bookmark, origin) { current ->
                         runOnUiThread {
                             if (dialog.isShowing && !isDestroyed) {
                                 awaitingPrediction.add(bookmark.id)
@@ -608,9 +634,9 @@ class MainActivity : Activity() {
         field(R.id.detail_current).text = "현재 상태\n${row.badge}"
         field(R.id.detail_current).setTextColor(row.status.color)
         val forecast = field(R.id.detail_forecast)
-        forecast.text = "30분 후\n조회 중"
+        forecast.text = "도착 시\n조회 중"
         field(R.id.detail_help).setOnClickListener {
-            AlertDialog.Builder(this).setMessage("기준 시각에서 30분 뒤, 선택한 조건에 맞는 충전기가 한 대 이상 이용 가능할 확률입니다.")
+            AlertDialog.Builder(this).setMessage("현재 출발지에서 이 충전소에 도착할 예상 시각에, 선택한 조건에 맞는 충전기가 한 대 이상 이용 가능할 확률입니다.")
                 .setPositiveButton("확인", null).show()
         }
         field(R.id.detail_route).setOnClickListener {
@@ -675,6 +701,7 @@ class MainActivity : Activity() {
                 table.addView(line)
             }
         }
+        val origin = confirmed
         detailWork.submit {
             val publishCurrent: (StationDetail) -> Unit = { current ->
                 runOnUiThread {
@@ -683,8 +710,8 @@ class MainActivity : Activity() {
             }
             var unsupported = false
             val detail = try {
-                if (bookmark != null) source.favoriteDetail(bookmark, publishCurrent)
-                else source.detail(row, selectedFilter, publishCurrent)
+                if (bookmark != null) source.favoriteDetail(bookmark, origin, publishCurrent)
+                else source.detail(row, selectedFilter, origin, publishCurrent)
             } catch (_: UnsupportedFilter) {
                 unsupported = true
                 null
@@ -693,7 +720,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || !sheet.isShowing || detailSheet !== sheet) return@runOnUiThread
                 predictionPending = false
                 if (detail == null) {
-                    forecast.text = "30분 후\n예측 정보 부족"
+                    forecast.text = "도착 시\n예측 정보 부족"
                     field(R.id.detail_specs).apply {
                         text = if (unsupported) "지원하지 않는 조건 · 닫고 필터를 변경하세요." else "상세 조회 실패 · 다시 시도"
                         setOnClickListener { if (unsupported) sheet.dismiss() else openDetail(row, selectedFilter, bookmark) }
@@ -890,8 +917,16 @@ class MainActivity : Activity() {
         val cards = findViewById<LinearLayout>(R.id.recommend_cards)
         cards.removeAllViews()
         updateRecommendationSummary()
-        result.items.forEach { item ->
+        result.items.forEachIndexed { index, item ->
             val card = layoutInflater.inflate(R.layout.recommendation_card, cards, false)
+            if (index == 0) {
+                card.findViewById<View>(R.id.card_body).setBackgroundResource(R.drawable.recommend_hero)
+                listOf(R.id.card_title, R.id.card_state, R.id.card_forecast, R.id.card_reason).forEach { id ->
+                    card.findViewById<TextView>(id).setTextColor(getColor(R.color.surface))
+                }
+                card.findViewById<ProgressBar>(R.id.card_gauge).progressTintList =
+                    android.content.res.ColorStateList.valueOf(getColor(R.color.surface))
+            }
             val row = item.row
             card.findViewById<TextView>(R.id.card_title).apply {
                 text = "${item.rank}위 · ${row.name}"
@@ -914,11 +949,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Android Activity back navigation")
     override fun onBackPressed() {
-        if (recommendationMode || listMode) returnToPreviousView() else super.onBackPressed()
+        if (mapFullscreen || recommendationMode || listMode) returnToPreviousView() else super.onBackPressed()
     }
 
     private fun returnToPreviousView() {
-        if (recommendationMode) recommendationMode = false else listMode = false
+        if (mapFullscreen) mapFullscreen = false else if (recommendationMode) recommendationMode = false else listMode = false
         updateViewMode()
     }
 
@@ -932,6 +967,7 @@ class MainActivity : Activity() {
         outState.putBoolean("availableOnly", filter.availableOnly)
         outState.putBoolean("dcCombo", filter.dcCombo)
         outState.putBoolean("listMode", listMode)
+        outState.putBoolean("mapFullscreen", mapFullscreen)
         outState.putBoolean("recommendationMode", recommendationMode)
         outState.putDouble("lat", candidate.latitude)
         outState.putDouble("lon", candidate.longitude)

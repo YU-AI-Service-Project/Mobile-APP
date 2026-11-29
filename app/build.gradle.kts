@@ -16,10 +16,9 @@ val backendUrl = providers.environmentVariable("WATTUP_API_BASE_URL")
 android {
     buildTypes {
         getByName("debug") {
-            resValue("bool", "demo_server_forecast", providers.environmentVariable("WATTUP_DEMO_FORECAST")
-                .orElse(localConfig.getProperty("WATTUP_DEMO_FORECAST", "false")).get().toBoolean().toString())
+            resValue("bool", "allow_local_http", "true")
         }
-        getByName("release") { resValue("bool", "demo_server_forecast", "false") }
+        getByName("release") { resValue("bool", "allow_local_http", "false") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -16,7 +16,7 @@ class HttpStationSourceTest {
         "straightDistanceM":50,"current":{"profile":"DC_COMBO","availableCount":1,"totalCount":2},
         "asOf":"$time","freshness":"FRESH"}"""
     private val nearby = """{"items":[$station]}"""
-    private val prediction = """{"status":"OK","probability":0.0,"asOf":"$time","forecastAt":"2025-01-01T00:30:00Z"}"""
+    private val prediction = """{"status":"OK","probability":0.0,"asOf":"$time","requestedArrivalAt":"2025-01-01T00:08:15Z","forecastAt":"2025-01-01T00:10:00Z"}"""
     private fun source(age: Long = 0, reply: (URL) -> Pair<Int,String>) =
         HttpStationSource("https://example.test/api", { clock + age }) { url ->
             val (status, body) = reply(url)
@@ -28,6 +28,29 @@ class HttpStationSourceTest {
                 override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
             }
         }
+
+    @Test fun etaRequestsAllowForServerRouteAndModelTimeouts() {
+        val timeouts = mutableMapOf<String, Int>()
+        val api = HttpStationSource("https://example.test/api", { clock }) { url ->
+            object : HttpURLConnection(url) {
+                override fun connect() {}
+                override fun disconnect() {}
+                override fun usingProxy() = false
+                override fun getResponseCode(): Int {
+                    timeouts[url.path] = readTimeout
+                    return if (url.path.endsWith("/recommendations") || url.path.endsWith("/prediction")) 503 else 200
+                }
+                override fun getInputStream() = ByteArrayInputStream(
+                    (if (url.path.endsWith("/charging-stations")) nearby else station).toByteArray())
+            }
+        }
+        val row = api.nearby(point, filter).rows.single()
+        api.detail(row, filter, point)
+        try { api.recommendations(point, filter) } catch (_: IOException) {}
+        assertEquals(6000, timeouts["/api/charging-stations"])
+        assertEquals(25000, timeouts["/api/recommendations"])
+        assertEquals(25000, timeouts["/api/charging-stations/KECO%3A0001/prediction"])
+    }
 
     @Test fun staleAtTenMinutesAndEmptyAreDistinctFromFailure() {
         assertEquals(Availability.UNKNOWN, source(600000) { 200 to nearby }.nearby(point, filter).rows.single().status)
@@ -42,13 +65,16 @@ class HttpStationSourceTest {
                 url.path.endsWith("/prediction") -> {
                     assertEquals("예측 요청 전에 현재 상태가 전달되어야 함", 1, current?.current?.available)
                     assertNull(current?.probability)
-                    status to """{"stationId":"KECO:0001","profile":"DC_COMBO","mode":"FIXED_30M","prediction":$prediction}"""
+                    assertTrue(url.query.contains("originLatitude=${point.latitude}"))
+                    assertTrue(url.query.contains("originLongitude=${point.longitude}"))
+                    status to """{"stationId":"KECO:0001","profile":"DC_COMBO","mode":"ARRIVAL_ETA","prediction":$prediction}"""
                 }
                 url.path.endsWith("/charging-stations") -> 200 to nearby
                 else -> 200 to station
             } }
             val row = api.nearby(point, filter).rows.single()
-            val detail = api.detail(row, filter) { current = it }
+            val detail = api.detail(row, filter, point) { current = it }
+            assertEquals(if (status == 200) "2025-01-01T00:08:15Z" else null, detail.targetAt)
             assertEquals(time, current?.asOf)
             assertEquals(if (status == 200) 0 else null, detail.percent)
             assertEquals(1, detail.current?.available)
@@ -76,7 +102,7 @@ class HttpStationSourceTest {
     @Test fun placeAndRecommendationUseBackendResults() {
         val api = source { url -> when {
             url.path.endsWith("/locations/search") -> 200 to """{"items":[{"name":"Test","address":"Addr","latitude":35,"longitude":128}]}"""
-            url.path.endsWith("/recommendations") -> 200 to """{"mode":"FIXED_30M","profile":"DC_COMBO","rankingBasis":"CURRENT_STATUS",
+            url.path.endsWith("/recommendations") -> 200 to """{"mode":"ARRIVAL_ETA","profile":"DC_COMBO","rankingBasis":"CURRENT_STATUS",
                 "totalCandidates":12,"warnings":["관측 범위 제한"],"items":[{"rank":2,"stationId":"KECO:9999","name":"Separate candidate","straightDistanceM":231,"current":{"availableCount":1,"freshness":"FRESH","asOf":"$time"},"reason":"server reason","prediction":$prediction}]}"""
             else -> 200 to nearby
         } }
@@ -89,6 +115,23 @@ class HttpStationSourceTest {
         assertEquals(listOf("관측 범위 제한"), result.warnings)
         assertEquals("server reason", result.items.single().reason)
         assertEquals(0, result.items.single().detail.percent)
+    }
+
+    @Test fun forecastGridAndCurrentObservationHaveIndependentTimestamps() {
+        val p = org.json.JSONObject(prediction).put("probability", 0.42)
+        val record = org.json.JSONObject(station).put("asOf", "2025-01-01T00:00:15Z")
+        val api = source(20000) { url ->
+            when {
+                url.path.endsWith("/prediction") -> 200 to """{"stationId":"KECO:0001","profile":"DC_COMBO","mode":"ARRIVAL_ETA","prediction":$p}"""
+                url.path.endsWith("/charging-stations") -> 200 to """{"items":[$record]}"""
+                else -> 200 to record.toString()
+            }
+        }
+        val row = api.nearby(point, filter).rows.single()
+        assertNull(api.detail(row, filter, origin = null).probability)
+        val detail = api.detail(row, filter, point)
+        assertEquals(42, detail.percent)
+        assertEquals("2025-01-01T00:08:15Z", detail.targetAt)
     }
 
     @Test fun smallProbabilitiesAndSnapshotExpiry() {
@@ -131,7 +174,7 @@ class HttpStationSourceTest {
         fun result(age: Long, freshness: String): Recommendations = source(age) { url ->
             assertTrue(url.query.contains("availableOnly=true"))
             assertTrue(url.query.contains("radiusM=5000"))
-            200 to """{"mode":"FIXED_30M","profile":"DC_COMBO","generatedAt":"$time","appliedFilters":{"availableOnly":true},
+            200 to """{"mode":"ARRIVAL_ETA","profile":"DC_COMBO","generatedAt":"$time","appliedFilters":{"availableOnly":true},
                 "items":[{"rank":1,"stationId":"KECO:0001","name":"A","straightDistanceM":30,
                 "current":{"availableCount":1,"freshness":"$freshness","asOf":"$time"},"prediction":{"status":"INPUT_INCOMPLETE","probability":null}}]}"""
         }.recommendations(point, filter.copy(radiusM = 5000, availableOnly = true))
@@ -187,7 +230,7 @@ class HttpStationSourceTest {
     }
 
     @Test fun predictionTimeDoesNotExtendCurrentObservationAndViceVersa() {
-        val response = """{"mode":"FIXED_30M","profile":"DC_COMBO","generatedAt":"2025-01-01T00:05:00Z",
+        val response = """{"mode":"ARRIVAL_ETA","profile":"DC_COMBO","generatedAt":"2025-01-01T00:05:00Z",
             "items":[{"rank":1,"stationId":"KECO:0001","name":"Test","straightDistanceM":100,
             "current":{"availableCount":1,"freshness":"FRESH","asOf":"$time"},"prediction":$prediction}]}"""
         val candidates = source(300000) { 200 to response }.recommendations(point, filter)
@@ -235,7 +278,7 @@ class HttpStationSourceTest {
     }
 
     @Test fun legacyRecommendationFilterExplainsLimitedRanking() {
-        val response = """{"mode":"FIXED_30M","profile":"DC_COMBO","items":[{"rank":1,"stationId":"KECO:0002","name":"Test",
+        val response = """{"mode":"ARRIVAL_ETA","profile":"DC_COMBO","items":[{"rank":1,"stationId":"KECO:0002","name":"Test",
             "straightDistanceM":100,"current":{"availableCount":0,"freshness":"FRESH","asOf":"$time"}}]}"""
         val rec = source { 200 to response }.recommendations(point, filter.copy(availableOnly = true))
         assertTrue(rec.items.isEmpty())

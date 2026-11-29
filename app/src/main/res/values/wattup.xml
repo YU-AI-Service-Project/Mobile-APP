@@ -1,11 +1,13 @@
 <resources>
     <color name="surface">#FFFFFF</color>
-    <color name="canvas">#F9FAFB</color>
+    <color name="canvas">#F5F8FA</color>
     <color name="ink">#111827</color>
     <color name="body">#4B5563</color>
     <color name="secondary">#667085</color>
     <color name="hairline">#CCE5E7EB</color>
-    <color name="action">#2563EB</color>
+    <color name="action">#0E7567</color>
+    <color name="hero">#1B2A40</color>
+    <color name="hero_secondary">#D8E4E9</color>
     <style name="WattUpTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">@color/ink</item>
         <item name="android:windowBackground">@color/surface</item>
