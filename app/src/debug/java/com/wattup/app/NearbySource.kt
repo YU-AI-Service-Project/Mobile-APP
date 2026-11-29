@@ -35,7 +35,7 @@ internal class NearbySource(private val open: (String) -> java.io.InputStream) :
             val reason = when {
                 it.row.status == Availability.UNKNOWN -> "갱신 지연으로 현재 상태 확인 필요"
                 fallback -> it.reason
-                else -> "${it.reason} · 30분 후 가용 확률 ${it.detail.forecastText}"
+                else -> "${it.reason} · 샘플 가용 확률 ${it.detail.forecastText}"
             }
             it.copy(reason = reason)
         }
@@ -46,14 +46,14 @@ internal class NearbySource(private val open: (String) -> java.io.InputStream) :
         open("mock/detail_profiles.json").bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
     }
 
-    override fun favoriteDetail(bookmark: Bookmark, onCurrent: (StationDetail) -> Unit): StationDetail {
+    override fun favoriteDetail(bookmark: Bookmark, origin: SearchPoint?, onCurrent: (StationDetail) -> Unit): StationDetail {
         val filter = NearbyFilter()
         val row = nearby(bookmark.point, filter).rows.firstOrNull { it.id == bookmark.id }
             ?: throw java.io.IOException("충전소 정보 없음")
-        return detail(row, filter, onCurrent)
+        return detail(row, filter, origin, onCurrent)
     }
 
-    override fun detail(row: StationRow, filter: NearbyFilter, onCurrent: (StationDetail) -> Unit): StationDetail {
+    override fun detail(row: StationRow, filter: NearbyFilter, origin: SearchPoint?, onCurrent: (StationDetail) -> Unit): StationDetail {
         val station = repository.detail(row.id)
         val profiles = detailProfiles.getAsJsonObject(row.id)
         val selected = profiles.getAsJsonObject(if (filter.dcCombo) "FAST" else filter.speed.name)
@@ -84,7 +84,7 @@ internal class NearbySource(private val open: (String) -> java.io.InputStream) :
             selected["connector"].asString, selected["output"].asString,
             optional("address"), optional("chargingRate"), optional("parkingFee"), optional("hours"), current = row.copy(asOf = observed), chargers = chargers, speedText = row.speedText)
         onCurrent(detail)
-        return detail.copy(targetAt = time["targetAt"].takeIf { probability != null }?.asString, probability = probability)
+        return detail.copy(targetAt = time["targetAt"].takeIf { probability != null }?.asString, probability = probability, sample = true)
     }
 
     override fun nearby(point: SearchPoint, filter: NearbyFilter): NearbyResult {

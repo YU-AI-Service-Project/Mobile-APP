@@ -1,13 +1,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#FFFFFF">
     <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_weight="1">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="30dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/detail_header" android:padding="20dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
-                <TextView android:id="@+id/detail_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="24sp" android:textColor="@color/ink" android:textStyle="bold" />
+                <TextView android:id="@+id/detail_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="24sp" android:textColor="@color/surface" android:textStyle="bold" />
                 <Button android:id="@+id/detail_favorite" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/control" android:textSize="22sp" android:text="☆" />
                 <Button android:id="@+id/detail_close" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/control" android:contentDescription="닫기" android:text="×" />
             </LinearLayout>
-            <TextView android:id="@+id/detail_location" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/body" android:paddingTop="8dp" />
-            <TextView android:id="@+id/detail_condition" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/secondary" android:textSize="13sp" />
+            <TextView android:id="@+id/detail_location" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/hero_secondary" android:paddingTop="8dp" />
+            <TextView android:id="@+id/detail_condition" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/hero_secondary" android:textSize="13sp" />
+            </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="16dp">
                 <TextView android:id="@+id/detail_current" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="18sp" />
                 <TextView android:id="@+id/detail_forecast" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="18sp" android:accessibilityLiveRegion="polite" android:textColor="@color/ink" android:textStyle="bold" />

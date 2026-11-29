@@ -11,22 +11,23 @@ internal class UnsupportedFilter : IOException("지원하지 않는 충전 조�
 
 /** Public Spring Boot API. The base URL includes /api. */
 internal class HttpStationSource(private val base: String, private val now: () -> Long = System::currentTimeMillis,
-    private val demoForecast: Boolean = false,
+    private val allowLocalHttp: Boolean = false,
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) : StationSource {
-    override val description = if (demoForecast) "충전소 서버 · 예측 시연" else "충전소 서버"
+    override val description = "충전소 서버"
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun <T> get(path: String, params: Map<String, String>, decode: (JSONObject) -> T): T {
-        val localDemo = demoForecast && URL(base).let { it.protocol == "http" && it.host in setOf("10.0.2.2", "127.0.0.1", "localhost") }
-        if (!localDemo && !base.startsWith("https://")) throw IOException("HTTPS 서버 주소 설정 필요")
+        val localHttp = allowLocalHttp && URL(base).let { it.protocol == "http" && it.host in setOf("10.0.2.2", "127.0.0.1", "localhost") }
+        if (!localHttp && !base.startsWith("https://")) throw IOException("HTTPS 서버 주소 설정 필요")
         val query = params.entries.joinToString("&") { encode(it.key) + "=" + encode(it.value) }
         val connection = connect(URL(base.trimEnd('/') + path + "?" + query))
         try {
             LatestWork.track(connection)
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 4000
-            connection.readTimeout = 6000
+            // ETA requests include the server's route budget and AI retries.
+            connection.readTimeout = if (path == "/recommendations" || path.endsWith("/prediction")) 25000 else 6000
             connection.useCaches = false
             connection.setRequestProperty("Accept", "application/json")
             if (connection.responseCode == 422) throw UnsupportedFilter()
@@ -145,14 +146,13 @@ internal class HttpStationSource(private val base: String, private val now: () -
 
     private fun prediction(p: JSONObject?, row: StationRow, filter: NearbyFilter, observationTimeMissing: Boolean = false): Double? {
         if ((row.status == Availability.UNKNOWN && !observationTimeMissing) || filter.speed == Speed.FAST ||
-            p?.optString("status") != "OK" || (row.asOf.isNotEmpty() && instant(p.optString("asOf")) != instant(row.asOf)) ||
-            !fresh(p.optString("asOf"), "FRESH") || p.isNull("forecastAt")) return null
-        val start = instant(p.optString("asOf")) ?: return null
-        if (instant(p.optString("forecastAt")) != start + 30 * 60000L) return null
+            p?.optString("status") != "OK" ||
+            !fresh(p.optString("asOf"), "FRESH")) return null
+        if (arrivalTime(p) == null) return null
         return p.optDouble("probability").takeIf { it in 0.0..1.0 }
     }
 
-    override fun detail(row: StationRow, filter: NearbyFilter, onCurrent: (StationDetail) -> Unit): StationDetail {
+    override fun detail(row: StationRow, filter: NearbyFilter, origin: SearchPoint?, onCurrent: (StationDetail) -> Unit): StationDetail {
         val path = "/charging-stations/" + encode(row.id)
         val params = mapOf("profile" to filter.profile)
         val station = get(path, params) { it }
@@ -200,25 +200,21 @@ internal class HttpStationSource(private val base: String, private val now: () -
         }
         if (current.status == Availability.UNKNOWN) return detail
         onCurrent(detail)
-        if (demoForecast) return previewForecast(detail, current, filter)
+        if (origin == null) return detail
         val p = try {
-            get("$path/prediction", params + ("mode" to "FIXED_30M")) {
+            get("$path/prediction", params + mapOf("mode" to "ARRIVAL_ETA",
+                "originLatitude" to origin.latitude.toString(), "originLongitude" to origin.longitude.toString())) {
                 if (it.optString("stationId") == row.id && it.optString("profile") == filter.profile &&
-                    it.optString("mode") == "FIXED_30M") it.optJSONObject("prediction") else null
+                    it.optString("mode") == "ARRIVAL_ETA") it.optJSONObject("prediction") else null
             }
         } catch (_: IOException) { null }
         val probability = prediction(p, current, filter)
-        return detail.copy(probability = probability, targetAt = p?.optional("forecastAt")?.takeIf { probability != null })
+        return detail.copy(probability = probability, targetAt = arrivalTime(p),
+            predictionExpiresAt = p?.optional("asOf")?.let(::instant)?.plus(600000L))
     }
 
-    private fun previewForecast(detail: StationDetail, row: StationRow, filter: NearbyFilter): StationDetail {
-        val observed = instant(row.asOf) ?: return detail
-        if (row.at(now()).status == Availability.UNKNOWN || filter.speed == Speed.FAST) return detail
-        val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-        format.timeZone = java.util.TimeZone.getTimeZone("UTC")
-        return detail.copy(probability = 0.75, demoForecast = true,
-            targetAt = format.format(java.util.Date(observed + 1800000L)), predictionExpiresAt = row.expiresAt)
-    }
+    private fun arrivalTime(p: JSONObject?): String? =
+        p?.optional("requestedArrivalAt")?.takeIf { instant(it) != null }
 
     private fun getCurrentRow(station: JSONObject, row: StationRow, filter: NearbyFilter): StationRow {
         val counts = station.optJSONObject("current") ?: throw IOException("현재 상태 누락")
@@ -234,7 +230,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
     }
 
     override fun recommendations(point: SearchPoint, filter: NearbyFilter): Recommendations {
-        val mode = if (demoForecast) "ARRIVAL_ETA" else "FIXED_30M"
+        val mode = "ARRIVAL_ETA"
         return get("/recommendations", query(point, filter) + mapOf("mode" to mode, "limit" to "3")) { response ->
             if (response.optString("profile") != filter.profile || response.optString("mode") != mode)
                 throw IOException("추천 조건 불일치")
@@ -251,12 +247,12 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 val row = StationRow(item.getString("stationId"), item.getString("name"), null,
                     item.getInt("straightDistanceM"), "지원 종류 정보 없음", available,
                     c.count("totalCount"), state, time, expires, c.count("chargingCount"), c.count("otherCount"), c.count("unknownCount"), staleObservation = !isFresh, countsReliable = reliable)
-                val probability = if (demoForecast) null else prediction(p, row, filter, observationTimeMissing =
+                val probability = prediction(p, row, filter, observationTimeMissing =
                     time.isEmpty() && reliable && availability(c, c.optString("freshness") == "FRESH") != Availability.UNKNOWN)
-                val info = StationDetail(row.asOf, p?.optional("forecastAt")?.takeIf { probability != null },
+                val info = StationDetail(row.asOf, arrivalTime(p),
                     probability, null, item.optional("outputKw")?.plus(" kW"), null, null, null, null,
                     predictionExpiresAt = p?.optional("asOf")?.let(::instant)?.plus(600000L))
-                Recommendation(row, if (demoForecast) previewForecast(info, row, filter) else info, item.optString("reason"), item.getInt("rank"))
+                Recommendation(row, info, item.optString("reason"), item.getInt("rank"))
             }.take(3)
             val basis = when (response.optString("rankingBasis")) {
                 "DISTANCE_CURRENT_STATUS_OUTPUT" -> "거리·현재 상태·출력 기준"
