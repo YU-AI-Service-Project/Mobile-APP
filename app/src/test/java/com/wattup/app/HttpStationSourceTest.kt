@@ -277,12 +277,21 @@ class HttpStationSourceTest {
         assertEquals(Availability.UNKNOWN, detail.current!!.status)
     }
 
+    @Test fun recommendationWarningCodesBecomeUserMessages() {
+        val response = """{"mode":"ARRIVAL_ETA","profile":"DC_COMBO","rankingBasis":"DISTANCE_CURRENT_STATUS_OUTPUT",
+            "warnings":["PREDICTION_PARTIAL","ROUTE_RESULTS_INCOMPLETE","SOME_FUTURE_CODE","관측 범위 제한"],"items":[]}"""
+        val rec = source { 200 to response }.recommendations(point, filter)
+        assertEquals(listOf("일부 후보는 예측 정보가 부족해 거리·현재 상태·출력으로 순위를 정했습니다.",
+            "일부 후보는 도로 경로를 계산하지 못해 직선거리로 안내합니다.", "관측 범위 제한"), rec.warnings)
+        assertFalse(rec.warnings.any { it.contains("PREDICTION") || it.contains("SOME_FUTURE_CODE") })
+    }
+
     @Test fun legacyRecommendationFilterExplainsLimitedRanking() {
         val response = """{"mode":"ARRIVAL_ETA","profile":"DC_COMBO","items":[{"rank":1,"stationId":"KECO:0002","name":"Test",
             "straightDistanceM":100,"current":{"availableCount":0,"freshness":"FRESH","asOf":"$time"}}]}"""
         val rec = source { 200 to response }.recommendations(point, filter.copy(availableOnly = true))
         assertTrue(rec.items.isEmpty())
-        assertTrue(rec.warnings.any { it.contains("필터 적용 여부") })
+        assertTrue(rec.warnings.any { it.contains("추천 3곳 안에서만") })
     }
 
     @Test fun sampleRadiusFilterDetailsAndFavoritesUseSameStation() {

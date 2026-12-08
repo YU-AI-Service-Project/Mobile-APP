@@ -261,12 +261,21 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 else -> "서버 추천"
             }
             val warnings = response.optJSONArray("warnings")
-            val messages = (0 until (warnings?.length() ?: 0)).map { warnings!!.getString(it) }.toMutableList()
+            val messages = (0 until (warnings?.length() ?: 0)).mapNotNull { warningText(warnings!!.getString(it)) }
+                .distinct().toMutableList()
             if (filter.availableOnly && response.optJSONObject("appliedFilters")?.optBoolean("availableOnly") != true) {
-                messages += "서버 추천 범위에서 이용 가능한 곳만 표시합니다. 전체 후보의 필터 적용 여부는 미확인입니다."
+                messages += "'이용 가능만'은 추천 3곳 안에서만 적용되어 표시되는 곳이 적을 수 있습니다."
             }
             Recommendations(basis, items, response.optInt("totalCandidates", -1).takeIf { it >= 0 },
                 messages)
         }
+    }
+
+    /** 서버 경고 코드를 사용자 문구로 바꾼다. 모르는 코드는 화면에 노출하지 않는다. */
+    private fun warningText(code: String): String? = when (code) {
+        "PREDICTION_PARTIAL" -> "일부 후보는 예측 정보가 부족해 거리·현재 상태·출력으로 순위를 정했습니다."
+        "PREDICTION_UNAVAILABLE" -> "예측 정보를 받지 못해 거리·현재 상태·출력으로 순위를 정했습니다."
+        "ROUTE_RESULTS_INCOMPLETE" -> "일부 후보는 도로 경로를 계산하지 못해 직선거리로 안내합니다."
+        else -> code.takeUnless { it.isBlank() || it.matches(Regex("[A-Z0-9_]+")) }
     }
 }
