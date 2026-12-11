@@ -15,6 +15,14 @@ internal class HttpStationSource(private val base: String, private val now: () -
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) : StationSource {
     override val description = "충전소 서버"
+    /**
+     * 서버 시각 - 기기 시각(ms). 관측 시각(asOf)은 서버 기준이라, 기기·에뮬레이터 시계가 몇 분만 어긋나도
+     * 모든 충전소가 '정보 확인 필요'로 보였다. 응답의 Date 헤더로 차이를 맞춘다.
+     */
+    @Volatile internal var clockOffset = 0L
+    private fun serverNow() = now() + clockOffset
+    /** 서버 기준 관측 시각 + 10분을 기기 시계 기준 만료 시각으로 바꾼다. */
+    private fun expiry(observed: Long?) = observed?.plus(600000L - clockOffset)
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun <T> get(path: String, params: Map<String, String>, decode: (JSONObject) -> T): T {
@@ -32,6 +40,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
             connection.setRequestProperty("Accept", "application/json")
             if (connection.responseCode == 422) throw UnsupportedFilter()
             if (connection.responseCode !in 200..299) throw IOException("HTTP ${connection.responseCode}")
+            connection.date.takeIf { it > 0 }?.let { clockOffset = it - now() }
             return connection.inputStream.bufferedReader(Charsets.UTF_8).use { decode(JSONObject(it.readText())) }
         } catch (e: JSONException) {
             throw IOException("응답 형식 오류", e)
@@ -53,7 +62,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
     ).apply { if (filter.speed == Speed.FAST) put("minOutputKw", "50") }
 
     private fun fresh(time: String, flag: String) =
-        flag == "FRESH" && instant(time)?.let { now() - it in 0 until 600000L } == true
+        flag == "FRESH" && instant(time)?.let { serverNow() - it in -60000L until 600000L } == true
 
     private fun JSONObject.count(key: String) = optInt(key, -1).takeIf { it >= 0 }
 
@@ -137,7 +146,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                         filter.speed == Speed.SLOW -> "완속 조건 일치"
                         filter.dcCombo -> "DC콤보 조건 일치"
                         else -> "지원 종류 정보 없음"
-                    }, available, c.optInt("totalCount", 0), state, time, instant(time)?.plus(600000L),
+                    }, available, c.optInt("totalCount", 0), state, time, expiry(instant(time)),
                     c.count("chargingCount"), c.count("otherCount"), c.count("unknownCount"), staleObservation = !isFresh,
                     countsReliable = reliable, needsSpeedLookup = supported == null)
             }.filter { !filter.availableOnly || (it.available > 0 && it.status != Availability.UNKNOWN) }
@@ -188,7 +197,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 }
                 val power = it.optional("outputKw")?.plus(" kW") ?: "출력 정보 없음"
                 ChargerObservation("${it.optional("chargerId") ?: "ID 정보 없음"} · ${it.optional("connector") ?: "커넥터 정보 없음"} · $power",
-                    status, observed, observed?.let(::instant)?.plus(600000L))
+                    status, observed, expiry(observed?.let(::instant)))
             }, speedText(station) ?: chargerSpeeds(units))
         if (filter.speed == Speed.FAST) {
             onCurrent(detail)
@@ -210,7 +219,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
         } catch (_: IOException) { null }
         val probability = prediction(p, current, filter)
         return detail.copy(probability = probability, targetAt = arrivalTime(p),
-            predictionExpiresAt = p?.optional("asOf")?.let(::instant)?.plus(600000L))
+            predictionExpiresAt = expiry(p?.optional("asOf")?.let(::instant)))
     }
 
     private fun arrivalTime(p: JSONObject?): String? =
@@ -223,7 +232,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
             val time = station.optional("asOf").orEmpty()
             val isFresh = fresh(time, station.getString("freshness"))
             val reliable = validCounts(counts, requireTotal = true)
-            row.copy(asOf = time, expiresAt = instant(time)?.plus(600000L), available = counts.optInt("availableCount", 0), total = counts.count("totalCount"),
+            row.copy(asOf = time, expiresAt = expiry(instant(time)), available = counts.optInt("availableCount", 0), total = counts.count("totalCount"),
                 status = availability(counts, isFresh && reliable), countsReliable = reliable, staleObservation = !isFresh,
                 charging = counts.count("chargingCount"), other = counts.count("otherCount"), unknown = counts.count("unknownCount"))
         } catch (e: JSONException) { throw IOException("현재 상태 응답 오류", e) }
@@ -239,7 +248,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 val c = item.getJSONObject("current")
                 val time = c.optional("asOf") ?: item.optional("asOf") ?: ""
                 val isFresh = fresh(time, c.optString("freshness"))
-                val expires = instant(time)?.plus(600000L)
+                val expires = expiry(instant(time))
                 val reliable = validCounts(c, requireTotal = false)
                 val state = availability(c, isFresh && reliable)
                 val available = c.optInt("availableCount", 0)
@@ -251,7 +260,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                     time.isEmpty() && reliable && availability(c, c.optString("freshness") == "FRESH") != Availability.UNKNOWN)
                 val info = StationDetail(row.asOf, arrivalTime(p),
                     probability, null, item.optional("outputKw")?.plus(" kW"), null, null, null, null,
-                    predictionExpiresAt = p?.optional("asOf")?.let(::instant)?.plus(600000L))
+                    predictionExpiresAt = expiry(p?.optional("asOf")?.let(::instant)))
                 Recommendation(row, info, item.optString("reason"), item.getInt("rank"))
             }.take(3)
             val basis = when (response.optString("rankingBasis")) {
