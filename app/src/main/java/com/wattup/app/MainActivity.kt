@@ -125,7 +125,10 @@ class MainActivity : Activity() {
     private fun updateNearbySummary() {
         val summary = listOfNotNull(nearbyResult?.summary(rows.size), nearbyNotice.takeIf { it.isNotEmpty() }).joinToString(" · ")
         val point = confirmed ?: return
-        text(R.id.result).text = "${confirmedName ?: "지도 핀 ${format(point)}"} 기준\n${source.description} · 반경 ${filter.radiusText} · ${filter.title} · $summary"
+        val origin = confirmedName ?: "지도 핀"
+        val sample = if (source is HttpStationSource) "" else "${source.description} · "
+        text(R.id.result).text = keepTogether("$origin 기준") + " · " + keepTogether("반경 ${filter.radiusText}") + " · " +
+            keepTogether(filter.title) + "\n" + sample + summary
     }
 
     private fun renderObservation(sheet: Dialog, row: StationRow, detail: StationDetail?, now: Long) {
@@ -134,7 +137,7 @@ class MainActivity : Activity() {
             if (view.text.toString() != value) view.text = value
         }
         val stale = row.staleObservation
-        show(R.id.detail_current, "현재 상태\n${row.badge}")
+        show(R.id.detail_current, "현재 상태\n${keepTogether(row.badge)}")
         sheet.findViewById<TextView>(R.id.detail_current).setTextColor(row.status.color)
         val timestamp = when {
             row.asOf.isBlank() -> "관측 시각 미제공"
@@ -148,8 +151,9 @@ class MainActivity : Activity() {
         show(R.id.detail_fresh, "$freshness · $timestamp")
         sheet.findViewById<TextView>(R.id.detail_fresh).setTextColor(getColor(R.color.body))
         if (detail == null) return
-        fun count(value: Int?) = value?.let { "${it}대" } ?: "정보 없음"
-        val counts = "전체 ${count(row.total)} · 가용 ${row.available}대 · 충전 중 ${count(row.charging)} · 기타 ${count(row.other)} · 미확인 ${count(row.unknown)}"
+        fun count(label: String, value: Int?) = keepTogether("$label ${value?.let { "${it}대" } ?: "정보 없음"}")
+        val counts = listOf(count("전체", row.total), count("가용", row.available), count("충전 중", row.charging),
+            count("고장·점검", row.other), count("미확인", row.unknown)).joinToString(" · ")
         show(R.id.detail_counts, if (stale || !row.countsReliable) "현재 대수 확인 필요" else counts)
         val units = detail.chargers.joinToString("\n") { it.label(now, stale) }.ifEmpty { "정보 없음" }
         show(R.id.detail_units, "충전기별 상태\n$units")
@@ -157,7 +161,7 @@ class MainActivity : Activity() {
         val forecast = when {
             stale || predictionExpired -> "도착 시\n예측 정보 부족"
             predictionPending -> "도착 시\n조회 중"
-            else -> detail.forecastLabel
+            else -> detail.compactForecastLabel
         }
         show(R.id.detail_forecast, forecast)
         val gauge = sheet.findViewById<ProgressBar>(R.id.detail_gauge)
@@ -329,13 +333,18 @@ class MainActivity : Activity() {
         available.setOnClickListener { applyFilter(filter.copy(availableOnly = available.isChecked)) }
         findViewById<Button>(R.id.reset).setOnClickListener { applyFilter(NearbyFilter()) }
         findViewById<Button>(R.id.refresh).setOnClickListener { confirmed?.let(::search) }
+        findViewById<Button>(R.id.tab_map).setOnClickListener {
+            recommendationMode = false
+            listMode = false
+            updateViewMode()
+        }
         findViewById<Button>(R.id.toggle_view).setOnClickListener {
             recommendationMode = false
-            listMode = !listMode
+            listMode = true
             updateViewMode()
         }
         findViewById<Button>(R.id.top_three).setOnClickListener {
-            recommendationMode = !recommendationMode
+            recommendationMode = true
             updateViewMode()
         }
         updateViewMode()
@@ -376,8 +385,13 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.hint).visibility = if (mapVisible) View.VISIBLE else View.GONE
         findViewById<View>(R.id.station_list).visibility = if (listMode && !recommendationMode) View.VISIBLE else View.GONE
         findViewById<View>(R.id.recommend_panel).visibility = if (recommendationMode) View.VISIBLE else View.GONE
-        text(R.id.top_three).text = if (recommendationMode) "추천 닫기" else "Top-3 추천"
-        text(R.id.toggle_view).text = if (listMode) "지도 보기" else "목록 보기"
+        val active = when { recommendationMode -> R.id.top_three; listMode -> R.id.toggle_view; else -> R.id.tab_map }
+        for (tab in listOf(R.id.tab_map, R.id.toggle_view, R.id.top_three)) {
+            findViewById<Button>(tab).apply {
+                isSelected = tab == active
+                setTextColor(getColor(if (tab == active) R.color.surface else R.color.body))
+            }
+        }
     }
 
     private fun renderStations() {
@@ -387,7 +401,7 @@ class MainActivity : Activity() {
         val layer = liveMap?.labelManager?.layer
         if (layer != null) {
             for (row in rows) {
-                val style = LabelStyle.from(stationBadge(row, resources.displayMetrics.density))
+                val style = LabelStyle.from(stationPin(row, resources.displayMetrics.density))
                 val point = row.point ?: continue
                 val position = LatLng.from(point.latitude, point.longitude)
                 layer.addLabel(LabelOptions.from(row.id, position).setStyles(style).setClickable(true))?.let(stationLabels::add)
@@ -402,7 +416,7 @@ class MainActivity : Activity() {
                     val observed = row.observedLabel?.let { "\n관측 $it" }.orEmpty()
                     card.findViewById<TextView>(R.id.row_name).text = row.name
                     card.findViewById<TextView>(R.id.row_meta).text = "$distance · $speed$observed"
-                    if (listMode && !recommendationMode && row.needsSpeedLookup && !speedLookups.containsKey(row.id)) {
+                    if (!recommendationMode && row.needsSpeedLookup && !speedLookups.containsKey(row.id)) {
                         speedLookups[row.id] = null
                         val revision = requestId
                         speedWorker.execute {
@@ -474,7 +488,7 @@ class MainActivity : Activity() {
                             results == null -> "장소를 불러오지 못했습니다."
                             shown.isEmpty() && term.isEmpty() -> "검색할 장소명이나 주소를 입력하세요."
                             shown.isEmpty() -> "검색 결과 없음 · 다른 장소명이나 주소를 입력하세요."
-                            else -> source.description
+                            else -> "검색 결과 ${shown.size}곳"
                         }
                         list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map {
                             val recent = if (term.isEmpty() && it in history) "최근 · " else ""
@@ -638,19 +652,27 @@ class MainActivity : Activity() {
             guestLibrary.toggle(Bookmark(row.id, row.name, destination ?: return@setOnClickListener))
             updateFavorite()
         }
-        field(R.id.detail_condition).text = "${source.description} · ${selectedFilter.title}"
-        field(R.id.detail_current).text = "현재 상태\n${row.badge}"
+        field(R.id.detail_condition).text = "충전 조건 · ${selectedFilter.title}"
+        field(R.id.detail_current).text = "현재 상태\n${keepTogether(row.badge)}"
         field(R.id.detail_current).setTextColor(row.status.color)
         val forecast = field(R.id.detail_forecast)
         forecast.text = "도착 시\n조회 중"
         field(R.id.detail_help).setOnClickListener {
-            AlertDialog.Builder(this).setMessage("현재 출발지에서 이 충전소에 도착할 예상 시각에, 선택한 조건에 맞는 충전기가 한 대 이상 이용 가능할 확률입니다.")
+            AlertDialog.Builder(this).setTitle("도착 시 가용 확률이란?")
+                .setMessage("지금 출발해 이 충전소에 도착하는 시각에, 선택한 조건의 충전기가 한 대 이상 비어 있을 확률입니다.\n\n" +
+                    "• 도착 시각: 카카오 길찾기의 차량 이동 시간\n" +
+                    "• 실시간 상태: 환경공단이 5분마다 갱신하는 최근 30분 충전기 상태\n" +
+                    "• 과거 패턴: 요일·시간대별 이 충전소의 점유 이력\n\n" +
+                    "이 정보로 학습한 모델(LightGBM)이 계산합니다.")
                 .setPositiveButton("확인", null).show()
         }
         field(R.id.detail_route).setOnClickListener {
             val point = destination ?: return@setOnClickListener
             val coords = "${point.latitude},${point.longitude}"
-            val links = listOf("google.navigation:q=$coords&mode=d", "geo:$coords?q=$coords(" + Uri.encode(row.name) + ")")
+            // 카카오맵 앱 → 구글 내비 → 지도 앱(geo) → 카카오맵 웹 길찾기 순서로 연다
+            val links = listOf("kakaomap://route?ep=$coords&by=CAR", "google.navigation:q=$coords&mode=d",
+                "geo:$coords?q=$coords(" + Uri.encode(row.name) + ")",
+                "https://map.kakao.com/link/to/" + Uri.encode(row.name) + ",$coords")
             for (link in links) {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
@@ -850,7 +872,7 @@ class MainActivity : Activity() {
             rows = emptyList()
             renderStations()
             findViewById<LinearLayout>(R.id.recommend_cards).removeAllViews()
-            findViewById<View>(R.id.recommend_scroll).scrollTo(0, 0)
+            findViewById<View>(R.id.recommend_panel).scrollTo(0, 0)
         }
         nearbyNotice = if (nearbyResult == null) "주변 조회 중" else "갱신 중 · 이전 결과 표시"
         recommendationNotice = if (recommendationResult == null) "추천 조회 중" else "갱신 중 · 이전 추천 표시"
@@ -926,6 +948,7 @@ class MainActivity : Activity() {
         val cards = findViewById<LinearLayout>(R.id.recommend_cards)
         cards.removeAllViews()
         updateRecommendationSummary()
+        val reasons = recommendationReasons(result.items)
         result.items.forEachIndexed { index, item ->
             val card = layoutInflater.inflate(R.layout.recommendation_card, cards, false)
             if (index == 0) {
@@ -933,26 +956,103 @@ class MainActivity : Activity() {
                 listOf(R.id.card_title, R.id.card_state, R.id.card_forecast, R.id.card_reason).forEach { id ->
                     card.findViewById<TextView>(id).setTextColor(getColor(R.color.surface))
                 }
-                card.findViewById<ProgressBar>(R.id.card_gauge).progressTintList =
-                    android.content.res.ColorStateList.valueOf(getColor(R.color.surface))
+                card.findViewById<ProgressBar>(R.id.card_gauge).progressDrawable = getDrawable(R.drawable.gauge_hero)
             }
             val row = item.row
             card.findViewById<TextView>(R.id.card_title).apply {
                 text = "${item.rank}위 · ${row.name}"
                 textSize = 19f
             }
-            val distance = String.format(Locale.KOREA, "직선거리 %.2f km", row.meters / 1000.0)
             val quality = if (getString(R.string.wattup_api_base_url).isNotBlank() && row.asOf.isEmpty()) " · 관측 시각 미제공" else ""
             card.findViewById<TextView>(R.id.card_state).text =
-                "$distance · ${item.detail.output ?: "출력 정보 없음"}\n${row.badge}$quality"
+                travelText(item.etaSeconds, item.roadDistanceM, row.meters) + " · " + keepTogether(item.detail.output ?: "출력 정보 없음") +
+                    "\n" + keepTogether(row.badge) + quality
             card.findViewById<TextView>(R.id.card_forecast).text = item.detail.forecastLabel
             card.findViewById<ProgressBar>(R.id.card_gauge).apply {
                 val percent = item.detail.percent
                 if (percent == null) visibility = View.GONE else progress = percent
             }
-            card.findViewById<TextView>(R.id.card_reason).text = item.reason
+            card.findViewById<TextView>(R.id.card_reason).text = reasons[index]
             card.findViewById<View>(R.id.card_body).setOnClickListener { openDetail(row.at(System.currentTimeMillis())) }
             cards.addView(card)
+        }
+        showArrivalWarning(result)
+    }
+
+    /** 이동 시간이 있으면 "차로 약 N분 · 도로 X km", 없으면 직선거리. */
+    private fun travelText(etaSeconds: Int?, roadM: Int?, straightM: Int): String = if (etaSeconds != null) {
+        val minutes = maxOf(1, (etaSeconds + 30) / 60)
+        val road = roadM?.let { String.format(Locale.KOREA, " · 도로 %.1f km", it / 1000.0) }.orEmpty()
+        keepTogether("차로 약 ${minutes}분") + keepTogether(road)
+    } else keepTogether(String.format(Locale.KOREA, "직선거리 %.2f km", straightM / 1000.0))
+
+    /**
+     * 순위마다 다른 추천 이유. 세 곳을 서로 비교해 그 충전소만의 강점(확률·이동 시간·빈 대수·출력)을 고른다.
+     * 예측이 없는 후보는 서버가 준 설명을 그대로 쓴다.
+     */
+    private fun recommendationReasons(items: List<Recommendation>): List<String> {
+        fun <T : Comparable<T>> uniqueBest(value: (Recommendation) -> T?, highest: Boolean): Recommendation? {
+            val known = items.mapNotNull { item -> value(item)?.let { item to it } }
+            if (known.size < 2) return null
+            val best = if (highest) known.maxOf { it.second } else known.minOf { it.second }
+            return known.filter { it.second == best }.singleOrNull()?.first
+        }
+        val bestProbability = uniqueBest({ it.detail.percent }, true)
+        val fastest = uniqueBest({ it.etaSeconds }, false)
+        val mostFree = uniqueBest({ it.row.available.takeIf { n -> n >= 2 && !it.row.staleObservation } }, true)
+        val strongest = uniqueBest({ it.detail.output?.substringBefore(" ")?.split("/")?.mapNotNull { kw -> kw.trim().toDoubleOrNull() }?.maxOrNull() }, true)
+        return items.map { item ->
+            if (item.detail.percent == null) return@map item.reason
+            val facts = mutableListOf<String>()
+            if (item === bestProbability) facts += "도착 시 쓸 수 있을 확률이 가장 높아요"
+            if (item === fastest) facts += "가장 빨리 도착해요(차로 약 ${maxOf(1, (item.etaSeconds!! + 30) / 60)}분)"
+            if (item === mostFree) facts += "지금 ${item.row.available}대가 비어 있어요"
+            if (item === strongest) facts += "세 곳 중 출력이 가장 높아요(${item.detail.output})"
+            if (facts.isEmpty()) facts += if (item.rank == 1) "확률·이동 시간·빈 대수·출력을 합친 점수가 가장 높아요"
+                else "도착 시 가용 확률 ${item.detail.forecastText}로 대안으로 충분해요"
+            "추천 이유 · " + facts.take(2).joinToString(" · ")
+        }
+    }
+
+    /**
+     * '지금 비어 있다'와 '도착했을 때 쓸 수 있다'가 갈리는 근처 충전소를 함께 보여준다.
+     * Top-3 밖에서 지금 빈 자리가 있는 가까운 곳 몇 군데의 도착 확률을 받아, 50% 미만인 곳이 있으면 경고 카드로 표시한다.
+     */
+    private fun showArrivalWarning(result: Recommendations) {
+        val origin = confirmed ?: return
+        val shown = result.items.map { it.row.id }.toSet()
+        val queryFilter = filter
+        val candidates = rows.filter { it.id !in shown && it.available > 0 && !it.staleObservation &&
+            it.status != Availability.UNKNOWN }.sortedBy { it.meters }.take(4)
+        if (candidates.isEmpty() || result.items.none { it.detail.percent != null }) return
+        val revision = requestId
+        speedWorker.execute {
+            val checked = candidates.mapNotNull { row ->
+                if (revision != requestId) return@execute
+                try { source.arrival(row, queryFilter, origin)?.let { row to it } } catch (_: IOException) { null }
+            }
+            val worst = checked.minByOrNull { it.second.probability }?.takeIf { it.second.probability < 0.5 } ?: return@execute
+            runOnUiThread {
+                if (revision != requestId || isDestroyed || recommendationResult == null) return@runOnUiThread
+                val cards = findViewById<LinearLayout>(R.id.recommend_cards)
+                val (row, arrival) = worst
+                val percent = (arrival.probability * 100).toInt().coerceIn(1, 99)
+                val card = layoutInflater.inflate(R.layout.recommendation_card, cards, false)
+                card.findViewById<View>(R.id.card_body).setBackgroundResource(R.drawable.warning_card)
+                card.findViewById<TextView>(R.id.card_title).text = "지금 비어 있지만 주의 · ${row.name}"
+                card.findViewById<TextView>(R.id.card_state).text =
+                    travelText(arrival.etaSeconds, null, row.meters) + "\n" + keepTogether("현재 ${row.badge}")
+                card.findViewById<TextView>(R.id.card_forecast).text =
+                    "도착 시 가용 확률 $percent%" + (arrival.targetAt?.let { "\n도착 예정 ${koreanClock(it)}" } ?: "")
+                card.findViewById<ProgressBar>(R.id.card_gauge).apply {
+                    progressDrawable = getDrawable(R.drawable.gauge_warning)
+                    progress = percent
+                }
+                card.findViewById<TextView>(R.id.card_reason).text =
+                    "지금은 빈 자리가 있지만, 도착할 즈음에는 다른 차가 먼저 쓸 가능성이 높아 추천에서 뺐어요."
+                card.findViewById<View>(R.id.card_body).setOnClickListener { openDetail(row.at(System.currentTimeMillis())) }
+                cards.addView(card)
+            }
         }
     }
 

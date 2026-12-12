@@ -14,7 +14,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
     private val allowLocalHttp: Boolean = false,
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) : StationSource {
-    override val description = "충전소 서버"
+    override val description = "실시간 상태"
     /**
      * 서버 시각 - 기기 시각(ms). 관측 시각(asOf)은 서버 기준이라, 기기·에뮬레이터 시계가 몇 분만 어긋나도
      * 모든 충전소가 '정보 확인 필요'로 보였다. 응답의 Date 헤더로 차이를 맞춘다.
@@ -106,18 +106,9 @@ internal class HttpStationSource(private val base: String, private val now: () -
         return sum <= total && (present.size < keys.size || sum == total)
     }
 
-    private fun availability(current: JSONObject, isFresh: Boolean): Availability {
-        val available = current.optInt("availableCount", 0)
-        return when {
-            !isFresh -> Availability.UNKNOWN
-            available == 0 && current.optInt("unknownCount") > 0 -> Availability.UNKNOWN
-            available == 0 && current.optInt("totalCount") > 0 &&
-                current.optInt("chargingCount", -1) == current.optInt("totalCount") -> Availability.FULL
-            available == 0 -> Availability.UNAVAILABLE
-            available == 1 -> Availability.BUSY
-            else -> Availability.FREE
-        }
-    }
+    private fun availability(current: JSONObject, isFresh: Boolean): Availability =
+        availabilityOf(current.optInt("availableCount", 0), current.optInt("totalCount", 0),
+            current.optInt("chargingCount", -1), current.optInt("unknownCount"), isFresh)
 
     override fun places(query: String): List<Place> {
         if (query.isBlank()) return emptyList()
@@ -138,7 +129,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 val reliable = validCounts(c, requireTotal = true)
                 val state = availability(c, isFresh && reliable)
                 val supported = speedText(s)
-                StationRow(s.getString("stationId"), s.getString("name"),
+                StationRow(s.getString("stationId"), stationName(s.getString("name")),
                     SearchPoint(s.getDouble("latitude"), s.getDouble("longitude")),
                     s.getInt("straightDistanceM"), supported ?: when {
                         c.optInt("totalCount", 0) == 0 -> "지원 종류 정보 없음"
@@ -182,7 +173,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                     (filter.speed != Speed.FAST || charger.optDouble("outputKw") >= 50)
             }
         val detail = StationDetail(current.asOf, null, null,
-            selected.mapNotNull { it.optional("connector") }.distinct().joinToString(" · ").ifEmpty { null },
+            selected.mapNotNull { c -> c.optional("connector")?.let { connectorLabel(c.optString("typeCode"), it) } }.distinct().joinToString(" · ").ifEmpty { null },
             selected.mapNotNull { it.optional("outputKw") }.distinct().joinToString(" / ").takeIf { it.isNotEmpty() }?.plus(" kW"),
             station.optional("address"), station.optional("feeInfo"), station.optJSONObject("parkingInfo")?.let { if (it.isNull("free")) null else if (it.getBoolean("free")) "무료 주차" else "무료 주차 아님" } ?: station.optional("parkingInfo"), station.optional("operatingHours"), current,
             station.optional("usageRestrictions"), station.optJSONObject("operator")?.optional("name"),
@@ -196,7 +187,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                     else -> "정보 확인 필요"
                 }
                 val power = it.optional("outputKw")?.plus(" kW") ?: "출력 정보 없음"
-                ChargerObservation("${it.optional("chargerId") ?: "ID 정보 없음"} · ${it.optional("connector") ?: "커넥터 정보 없음"} · $power",
+                ChargerObservation("${it.optional("chargerId") ?: "ID 정보 없음"} · ${connectorLabel(it.optString("typeCode"), it.optional("connector"))} · $power",
                     status, observed, expiry(observed?.let(::instant)))
             }, speedText(station) ?: chargerSpeeds(units))
         if (filter.speed == Speed.FAST) {
@@ -220,6 +211,17 @@ internal class HttpStationSource(private val base: String, private val now: () -
         val probability = prediction(p, current, filter)
         return detail.copy(probability = probability, targetAt = arrivalTime(p),
             predictionExpiresAt = expiry(p?.optional("asOf")?.let(::instant)))
+    }
+
+    override fun arrival(row: StationRow, filter: NearbyFilter, origin: SearchPoint): Arrival? {
+        if (filter.speed == Speed.FAST || row.status == Availability.UNKNOWN) return null
+        val params = mapOf("profile" to filter.profile, "mode" to "ARRIVAL_ETA",
+            "originLatitude" to origin.latitude.toString(), "originLongitude" to origin.longitude.toString())
+        val p = get("/charging-stations/" + encode(row.id) + "/prediction", params) {
+            if (it.optString("stationId") == row.id && it.optString("profile") == filter.profile) it.optJSONObject("prediction") else null
+        } ?: return null
+        val probability = prediction(p, row, filter) ?: return null
+        return Arrival(probability, arrivalTime(p), p.count("etaSeconds"))
     }
 
     private fun arrivalTime(p: JSONObject?): String? =
@@ -253,7 +255,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 val state = availability(c, isFresh && reliable)
                 val available = c.optInt("availableCount", 0)
                 if (filter.availableOnly && (available == 0 || state == Availability.UNKNOWN)) return@mapNotNull null
-                val row = StationRow(item.getString("stationId"), item.getString("name"), null,
+                val row = StationRow(item.getString("stationId"), stationName(item.getString("name")), null,
                     item.getInt("straightDistanceM"), "지원 종류 정보 없음", available,
                     c.count("totalCount"), state, time, expires, c.count("chargingCount"), c.count("otherCount"), c.count("unknownCount"), staleObservation = !isFresh, countsReliable = reliable)
                 val probability = prediction(p, row, filter, observationTimeMissing =
@@ -261,7 +263,8 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 val info = StationDetail(row.asOf, arrivalTime(p),
                     probability, null, item.optional("outputKw")?.plus(" kW"), null, null, null, null,
                     predictionExpiresAt = expiry(p?.optional("asOf")?.let(::instant)))
-                Recommendation(row, info, item.optString("reason"), item.getInt("rank"))
+                Recommendation(row, info, item.optString("reason"), item.getInt("rank"),
+                    item.count("etaSeconds"), item.count("roadDistanceM"))
             }.take(3)
             val basis = when (response.optString("rankingBasis")) {
                 "DISTANCE_CURRENT_STATUS_OUTPUT" -> "거리·현재 상태·출력 기준"
