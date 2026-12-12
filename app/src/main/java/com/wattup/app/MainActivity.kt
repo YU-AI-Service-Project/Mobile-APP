@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private val stationLabels = mutableListOf<Label>()
     private var detailSheet: Dialog? = null
     private val speedWorker = Executors.newFixedThreadPool(2)
+    private val arrivalWorker = Executors.newFixedThreadPool(5)
     private val speedLookups = mutableMapOf<String, String?>()
     @Volatile private var requestId = 0
     private val nearbyWork = LatestWork()
@@ -668,18 +669,7 @@ class MainActivity : Activity() {
         }
         field(R.id.detail_route).setOnClickListener {
             val point = destination ?: return@setOnClickListener
-            val coords = "${point.latitude},${point.longitude}"
-            // 카카오맵 앱 → 구글 내비 → 지도 앱(geo) → 카카오맵 웹 길찾기 순서로 연다
-            val links = listOf("kakaomap://route?ep=$coords&by=CAR", "google.navigation:q=$coords&mode=d",
-                "geo:$coords?q=$coords(" + Uri.encode(row.name) + ")",
-                "https://map.kakao.com/link/to/" + Uri.encode(row.name) + ",$coords")
-            for (link in links) {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                    return@setOnClickListener
-                } catch (_: android.content.ActivityNotFoundException) { /* Try the next destination handler. */ }
-            }
-            AlertDialog.Builder(this).setTitle("목적지 좌표").setMessage("${row.name}\n$coords").setPositiveButton("확인", null).show()
+            openRoute(row.name, point)
         }
         val extraToggle = field(R.id.detail_extra_toggle)
         extraToggle.setOnClickListener {
@@ -764,6 +754,55 @@ class MainActivity : Activity() {
                 renderObservation(sheet, (detail.current ?: row).at(System.currentTimeMillis()), detail, System.currentTimeMillis())
             }
         }
+    }
+
+    /**
+     * 길안내: 카카오맵 앱이 있으면 자동차 길찾기로 바로 열고, 없으면 앱 안에서 카카오맵 웹 길찾기를 보여준다.
+     * (국내에서는 구글 지도 자동차 길안내가 지원되지 않아 카카오맵을 우선한다)
+     */
+    private fun openRoute(name: String, to: SearchPoint) {
+        val from = confirmed
+        val start = from?.let { "sp=${it.latitude},${it.longitude}&" }.orEmpty()
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("kakaomap://route?${start}ep=${to.latitude},${to.longitude}&by=CAR")))
+            return
+        } catch (_: android.content.ActivityNotFoundException) { /* 앱이 없으면 웹으로 */ }
+        val target = Uri.encode(name) + ",${to.latitude},${to.longitude}"
+        val url = if (from != null) "https://map.kakao.com/link/by/car/" + Uri.encode(confirmedName ?: "출발지") +
+            ",${from.latitude},${from.longitude}/$target" else "https://map.kakao.com/link/to/$target"
+        val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val pad = (12 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        bar.addView(TextView(this).apply {
+            text = "길안내 · $name"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(getColor(R.color.ink))
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(Button(this).apply {
+            text = "닫기"
+            setOnClickListener { dialog.dismiss() }
+        })
+        val web = android.webkit.WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                    val scheme = request.url.scheme
+                    return scheme != "http" && scheme != "https"   // 앱 설치 유도 링크(intent:, kakaomap:)는 무시
+                }
+            }
+            loadUrl(url)
+        }
+        page.addView(bar)
+        page.addView(web, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        dialog.setContentView(page)
+        dialog.setOnDismissListener { web.destroy() }
+        dialog.show()
     }
 
     private fun selectPin(point: SearchPoint) {
@@ -1008,8 +1047,14 @@ class MainActivity : Activity() {
             if (item === fastest) facts += "가장 빨리 도착해요(차로 약 ${maxOf(1, (item.etaSeconds!! + 30) / 60)}분)"
             if (item === mostFree) facts += "지금 ${item.row.available}대가 비어 있어요"
             if (item === strongest) facts += "세 곳 중 출력이 가장 높아요(${item.detail.output})"
-            if (facts.isEmpty()) facts += if (item.rank == 1) "확률·이동 시간·빈 대수·출력을 합친 점수가 가장 높아요"
-                else "도착 시 가용 확률 ${item.detail.forecastText}로 대안으로 충분해요"
+            if (facts.isEmpty()) {
+                val first = items.first().detail.percent
+                facts += when {
+                    item.rank == 1 -> "확률·이동 시간·빈 대수·출력을 합친 점수가 가장 높아요"
+                    first != null && first - item.detail.percent!! <= 3 -> "1위만큼 도착 시 쓸 수 있을 확률이 높아요"
+                    else -> "1위가 막힐 때 갈 만한 가까운 대안이에요"
+                }
+            }
             "추천 이유 · " + facts.take(2).joinToString(" · ")
         }
     }
@@ -1026,11 +1071,16 @@ class MainActivity : Activity() {
             it.status != Availability.UNKNOWN }.sortedBy { it.meters }.take(4)
         if (candidates.isEmpty() || result.items.none { it.detail.percent != null }) return
         val revision = requestId
-        speedWorker.execute {
-            val checked = candidates.mapNotNull { row ->
-                if (revision != requestId) return@execute
-                try { source.arrival(row, queryFilter, origin)?.let { row to it } } catch (_: IOException) { null }
+        arrivalWorker.execute {
+            // 후보 몇 곳을 동시에 조회한다(목록의 지원 종류 조회와 줄을 서지 않도록 별도 스레드 사용)
+            val checked = candidates.map { row ->
+                arrivalWorker.submit<Pair<StationRow, Arrival>?> {
+                    try { source.arrival(row, queryFilter, origin)?.let { row to it } } catch (_: IOException) { null }
+                }
+            }.mapNotNull { future ->
+                try { future.get(20, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { null }
             }
+            if (revision != requestId) return@execute
             val worst = checked.minByOrNull { it.second.probability }?.takeIf { it.second.probability < 0.5 } ?: return@execute
             runOnUiThread {
                 if (revision != requestId || isDestroyed || recommendationResult == null) return@runOnUiThread
@@ -1096,6 +1146,7 @@ class MainActivity : Activity() {
         detailSheet?.dismiss()
         stopLocation()
         speedWorker.shutdownNow()
+        arrivalWorker.shutdownNow()
         nearbyWork.close()
         recommendationWork.close()
         detailWork.close()

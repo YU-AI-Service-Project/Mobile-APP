@@ -174,7 +174,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
             }
         val detail = StationDetail(current.asOf, null, null,
             selected.mapNotNull { c -> c.optional("connector")?.let { connectorLabel(c.optString("typeCode"), it) } }.distinct().joinToString(" · ").ifEmpty { null },
-            selected.mapNotNull { it.optional("outputKw") }.distinct().joinToString(" / ").takeIf { it.isNotEmpty() }?.plus(" kW"),
+            selected.mapNotNull { it.optional("outputKw")?.let(::kw) }.distinct().joinToString(" / ").takeIf { it.isNotEmpty() }?.plus(" kW"),
             station.optional("address"), station.optional("feeInfo"), station.optJSONObject("parkingInfo")?.let { if (it.isNull("free")) null else if (it.getBoolean("free")) "무료 주차" else "무료 주차 아님" } ?: station.optional("parkingInfo"), station.optional("operatingHours"), current,
             station.optional("usageRestrictions"), station.optJSONObject("operator")?.optional("name"),
             station.optJSONObject("operator")?.optional("phone"), selected.map {
@@ -186,7 +186,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                     "OTHER" -> "기타 상태"
                     else -> "정보 확인 필요"
                 }
-                val power = it.optional("outputKw")?.plus(" kW") ?: "출력 정보 없음"
+                val power = it.optional("outputKw")?.let(::kw)?.plus(" kW") ?: "출력 정보 없음"
                 ChargerObservation("${it.optional("chargerId") ?: "ID 정보 없음"} · ${connectorLabel(it.optString("typeCode"), it.optional("connector"))} · $power",
                     status, observed, expiry(observed?.let(::instant)))
             }, speedText(station) ?: chargerSpeeds(units))
@@ -261,7 +261,7 @@ internal class HttpStationSource(private val base: String, private val now: () -
                 val probability = prediction(p, row, filter, observationTimeMissing =
                     time.isEmpty() && reliable && availability(c, c.optString("freshness") == "FRESH") != Availability.UNKNOWN)
                 val info = StationDetail(row.asOf, arrivalTime(p),
-                    probability, null, item.optional("outputKw")?.plus(" kW"), null, null, null, null,
+                    probability, null, item.optional("outputKw")?.let(::kw)?.plus(" kW"), null, null, null, null,
                     predictionExpiresAt = expiry(p?.optional("asOf")?.let(::instant)))
                 Recommendation(row, info, item.optString("reason"), item.getInt("rank"),
                     item.count("etaSeconds"), item.count("roadDistanceM"))

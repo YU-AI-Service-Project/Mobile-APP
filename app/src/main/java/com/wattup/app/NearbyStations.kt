@@ -92,3 +92,8 @@ internal fun connectorLabel(typeCode: String?, connector: String?): String = whe
         else -> connector.replace('_', ' ')
     }
 }
+
+/** "200.0" → "200", "7.7" → "7.7" */
+internal fun kw(value: String): String = value.toDoubleOrNull()?.let {
+    if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
+} ?: value
