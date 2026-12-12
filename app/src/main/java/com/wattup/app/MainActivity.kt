@@ -61,6 +61,9 @@ class MainActivity : Activity() {
     private var detailSheet: Dialog? = null
     private val speedWorker = Executors.newFixedThreadPool(2)
     private val arrivalWorker = Executors.newFixedThreadPool(5)
+    private var arrivalWarning: Pair<StationRow, Arrival>? = null
+    private var warningRevision = -1
+    private var warningRequestedFor = -1
     private val speedLookups = mutableMapOf<String, String?>()
     @Volatile private var requestId = 0
     private val nearbyWork = LatestWork()
@@ -931,6 +934,7 @@ class MainActivity : Activity() {
                         rows = result.rows
                         speedLookups.clear()
                         renderStations()
+                        recommendationResult?.let(::showArrivalWarning)
                     }
                     nearbyNotice = if (result != null) "" else failure + if (nearbyResult != null) " · 이전 결과 표시" else ""
                     findViewById<View>(R.id.nearby_loading).visibility = View.GONE
@@ -1061,16 +1065,24 @@ class MainActivity : Activity() {
 
     /**
      * '지금 비어 있다'와 '도착했을 때 쓸 수 있다'가 갈리는 근처 충전소를 함께 보여준다.
-     * Top-3 밖에서 지금 빈 자리가 있는 가까운 곳 몇 군데의 도착 확률을 받아, 50% 미만인 곳이 있으면 경고 카드로 표시한다.
+     * Top-3 밖에서 지금 빈 자리가 있는 가까운 곳 4군데의 도착 확률을 받아, 50% 미만인 곳이 있으면 경고 카드로 표시한다.
+     * 주변 목록과 추천은 따로 도착하므로, 둘 중 늦게 온 쪽에서 한 번만 조회한다.
      */
     private fun showArrivalWarning(result: Recommendations) {
+        val warning = arrivalWarning
+        if (warning != null && warningRevision == requestId) {
+            addWarningCard(warning.first, warning.second)
+            return
+        }
         val origin = confirmed ?: return
+        if (warningRequestedFor == requestId) return
         val shown = result.items.map { it.row.id }.toSet()
         val queryFilter = filter
         val candidates = rows.filter { it.id !in shown && it.available > 0 && !it.staleObservation &&
             it.status != Availability.UNKNOWN }.sortedBy { it.meters }.take(4)
         if (candidates.isEmpty() || result.items.none { it.detail.percent != null }) return
         val revision = requestId
+        warningRequestedFor = revision
         arrivalWorker.execute {
             // 후보 몇 곳을 동시에 조회한다(목록의 지원 종류 조회와 줄을 서지 않도록 별도 스레드 사용)
             val checked = candidates.map { row ->
@@ -1083,27 +1095,33 @@ class MainActivity : Activity() {
             if (revision != requestId) return@execute
             val worst = checked.minByOrNull { it.second.probability }?.takeIf { it.second.probability < 0.5 } ?: return@execute
             runOnUiThread {
-                if (revision != requestId || isDestroyed || recommendationResult == null) return@runOnUiThread
-                val cards = findViewById<LinearLayout>(R.id.recommend_cards)
-                val (row, arrival) = worst
-                val percent = (arrival.probability * 100).toInt().coerceIn(1, 99)
-                val card = layoutInflater.inflate(R.layout.recommendation_card, cards, false)
-                card.findViewById<View>(R.id.card_body).setBackgroundResource(R.drawable.warning_card)
-                card.findViewById<TextView>(R.id.card_title).text = "지금 비어 있지만 주의 · ${row.name}"
-                card.findViewById<TextView>(R.id.card_state).text =
-                    travelText(arrival.etaSeconds, null, row.meters) + "\n" + keepTogether("현재 ${row.badge}")
-                card.findViewById<TextView>(R.id.card_forecast).text =
-                    "도착 시 가용 확률 $percent%" + (arrival.targetAt?.let { "\n도착 예정 ${koreanClock(it)}" } ?: "")
-                card.findViewById<ProgressBar>(R.id.card_gauge).apply {
-                    progressDrawable = getDrawable(R.drawable.gauge_warning)
-                    progress = percent
-                }
-                card.findViewById<TextView>(R.id.card_reason).text =
-                    "지금은 빈 자리가 있지만, 도착할 즈음에는 다른 차가 먼저 쓸 가능성이 높아 추천에서 뺐어요."
-                card.findViewById<View>(R.id.card_body).setOnClickListener { openDetail(row.at(System.currentTimeMillis())) }
-                cards.addView(card)
+                if (revision != requestId || isDestroyed) return@runOnUiThread
+                arrivalWarning = worst
+                warningRevision = revision
+                if (recommendationResult != null) addWarningCard(worst.first, worst.second)
             }
         }
+    }
+
+    private fun addWarningCard(row: StationRow, arrival: Arrival) {
+        if (recommendationResult?.items?.any { it.row.id == row.id } == true) return
+        val cards = findViewById<LinearLayout>(R.id.recommend_cards)
+        val percent = (arrival.probability * 100).toInt().coerceIn(1, 99)
+        val card = layoutInflater.inflate(R.layout.recommendation_card, cards, false)
+        card.findViewById<View>(R.id.card_body).setBackgroundResource(R.drawable.warning_card)
+        card.findViewById<TextView>(R.id.card_title).text = "지금 비어 있지만 주의 · ${row.name}"
+        card.findViewById<TextView>(R.id.card_state).text =
+            travelText(arrival.etaSeconds, null, row.meters) + "\n" + keepTogether("현재 ${row.badge}")
+        card.findViewById<TextView>(R.id.card_forecast).text =
+            "도착 시 가용 확률 $percent%" + (arrival.targetAt?.let { "\n도착 예정 ${koreanClock(it)}" } ?: "")
+        card.findViewById<ProgressBar>(R.id.card_gauge).apply {
+            progressDrawable = getDrawable(R.drawable.gauge_warning)
+            progress = percent
+        }
+        card.findViewById<TextView>(R.id.card_reason).text =
+            "지금은 빈 자리가 있지만, 도착할 즈음에는 다른 차가 먼저 쓸 가능성이 높아 추천에서 뺐어요."
+        card.findViewById<View>(R.id.card_body).setOnClickListener { openDetail(row.at(System.currentTimeMillis())) }
+        cards.addView(card)
     }
 
     @Deprecated("Android Activity back navigation")
