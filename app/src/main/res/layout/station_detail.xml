@@ -4,17 +4,17 @@
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/detail_header" android:padding="20dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
                 <TextView android:id="@+id/detail_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="24sp" android:textColor="@color/surface" android:textStyle="bold" />
-                <Button android:id="@+id/detail_favorite" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/control" android:textSize="22sp" android:text="☆" />
-                <Button android:id="@+id/detail_close" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/control" android:contentDescription="닫기" android:text="×" />
+                <Button android:id="@+id/detail_favorite" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/control" android:textSize="22sp" android:text="☆" android:layout_marginStart="8dp" android:layout_marginEnd="10dp" android:minWidth="0dp" android:padding="0dp" />
+                <Button android:id="@+id/detail_close" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/control" android:contentDescription="닫기" android:text="×" android:textSize="22sp" android:minWidth="0dp" android:padding="0dp" />
             </LinearLayout>
             <TextView android:id="@+id/detail_location" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/hero_secondary" android:paddingTop="8dp" />
             <TextView android:id="@+id/detail_condition" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/hero_secondary" android:textSize="13sp" />
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="16dp">
-                <TextView android:id="@+id/detail_current" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="18sp" />
-                <TextView android:id="@+id/detail_forecast" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="18sp" android:accessibilityLiveRegion="polite" android:textColor="@color/ink" android:textStyle="bold" />
+                <TextView android:id="@+id/detail_current" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="16sp" android:lineSpacingExtra="2dp" android:paddingEnd="8dp" />
+                <TextView android:id="@+id/detail_forecast" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="16sp" android:lineSpacingExtra="2dp" android:accessibilityLiveRegion="polite" android:textColor="@color/ink" android:textStyle="bold" />
             </LinearLayout>
-            <ProgressBar android:id="@+id/detail_gauge" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100" android:visibility="gone" android:progressTint="@color/body" />
+            <ProgressBar android:id="@+id/detail_gauge" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="8dp" android:layout_marginTop="10dp" android:layout_marginBottom="4dp" android:max="100" android:visibility="gone" android:progressDrawable="@drawable/gauge" />
             <Button android:id="@+id/detail_help" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ⓘ 확률의 의미" android:background="?android:attr/selectableItemBackground" />
             <TextView android:id="@+id/detail_fresh" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/control" android:padding="8dp" />
             <TextView android:id="@+id/detail_counts" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="12dp" android:textColor="@color/body" />

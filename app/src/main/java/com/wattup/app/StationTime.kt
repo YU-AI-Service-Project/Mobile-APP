@@ -19,3 +19,10 @@ internal fun koreanTime(time: String): String {
     formatter.timeZone = TimeZone.getTimeZone("Asia/Seoul")
     return formatter.format(Date(millis))
 }
+
+internal fun koreanClock(time: String): String {
+    val millis = instant(time) ?: return time
+    val formatter = SimpleDateFormat("HH:mm", Locale.KOREA)
+    formatter.timeZone = TimeZone.getTimeZone("Asia/Seoul")
+    return formatter.format(Date(millis))
+}
