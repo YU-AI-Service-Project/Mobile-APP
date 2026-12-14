@@ -42,7 +42,7 @@ class HttpStationSourceTest {
             }
         }
         val row = api(clock).nearby(point, filter).rows.single()
-        assertEquals(Availability.BUSY, row.status)
+        assertEquals(Availability.FREE, row.status)
         assertEquals(clock + 600000L - skew, row.expiresAt)        // 만료 시각은 기기 시계 기준으로 맞춘다
         assertEquals(Availability.UNKNOWN, api(0).nearby(point, filter).rows.single().status)
     }
@@ -185,7 +185,7 @@ class HttpStationSourceTest {
         assertEquals("입주민 전용", detail.restrictions)
         assertEquals("운영사", detail.operator)
         assertEquals("123", detail.phone)
-        assertTrue(detail.chargers.single().label(clock, false).startsWith("01 · DC_COMBO · 80 kW · 충전 중"))
+        assertTrue(detail.chargers.single().label(clock, false).startsWith("01 · DC콤보 · 80 kW · 충전 중"))
     }
 
     @Test fun missingForecastKeepsFreshRecommendationAndExpiresIt() {
@@ -232,8 +232,8 @@ class HttpStationSourceTest {
         val detail = api.detail(api.nearby(point, filter).rows.single(), filter)
         val charger = detail.chargers.single()
         assertTrue(charger.label(clock, false).contains("사용 불가"))
-        assertTrue(charger.label(clock + 300000, false).startsWith("01 · DC_COMBO · 50 kW · 정보 확인 필요"))
-        assertEquals(Availability.BUSY, detail.current!!.at(clock + 300000).status)
+        assertTrue(charger.label(clock + 300000, false).startsWith("01 · DC콤보 · 50 kW · 정보 확인 필요"))
+        assertEquals(Availability.FREE, detail.current!!.at(clock + 300000).status)
     }
 
     @Test fun missingSpeedSummaryUsesUnfilteredStationChargers() {
@@ -270,7 +270,7 @@ class HttpStationSourceTest {
             val page = source { 200 to """{"items":[$record,$station]}""" }.nearby(point, filter)
             assertFalse(page.rows.first().countsReliable)
             assertEquals(Availability.UNKNOWN, page.rows.first().status)
-            assertEquals(Availability.BUSY, page.rows.last().status)
+            assertEquals(Availability.FREE, page.rows.last().status)
         }
         val record = org.json.JSONObject(station)
         record.getJSONObject("current").put("chargingCount", 0).put("otherCount", 0).put("unknownCount", 0)
@@ -334,5 +334,27 @@ class HttpStationSourceTest {
         assertEquals(Availability.FULL, full.status)
         assertEquals(0, api.detail(full, dc).percent)
         assertEquals(1, api.recommendations(center, dc.copy(availableOnly = true)).items.size)
+    }
+
+    @Test fun statusUsesShareOfFreeChargersNotOnlyTheCount() {
+        assertEquals(Availability.FREE, availabilityOf(1, 1, 0, 0, true))      // 1대 중 1대 비어 있음
+        assertEquals(Availability.FREE, availabilityOf(1, 2, 1, 0, true))
+        assertEquals(Availability.BUSY, availabilityOf(1, 3, 2, 0, true))      // 3대 이상 중 1대만 남음
+        assertEquals(Availability.BUSY, availabilityOf(2, 10, 8, 0, true))
+        assertEquals(Availability.FREE, availabilityOf(3, 4, 1, 0, true))
+        assertEquals(Availability.FULL, availabilityOf(0, 3, 2, 0, true))      // 고장 1대가 섞여 있어도 쓰는 중이면 만차
+        assertEquals(Availability.UNAVAILABLE, availabilityOf(0, 2, 0, 0, true)) // 충전 중도 없으면 점검·고장
+        assertEquals(Availability.UNKNOWN, availabilityOf(0, 2, 0, 1, true))
+        assertEquals(Availability.UNKNOWN, availabilityOf(2, 2, 0, 0, false))
+    }
+
+    @Test fun displayNamesAndConnectorsAreReadable() {
+        assertEquals("대구시 대구시청 지상1층", stationName("대구시_대구시청 지상1층"))
+        assertEquals("메리츠 화재", stationName("_메리츠__화재"))
+        assertEquals("DC콤보", connectorLabel("04", "DC_COMBO"))
+        assertEquals("AC완속", connectorLabel(null, "AC_SLOW"))
+        assertEquals("DC콤보·NACS", connectorLabel("10", null))
+        assertEquals("만차 · 가용 0/3대", StationRow("a", "a", null, 1, "", 0, 3, Availability.FULL).badge)
+        assertEquals("2", StationRow("a", "a", null, 1, "", 2, 3, Availability.FREE).pinText)
     }
 }

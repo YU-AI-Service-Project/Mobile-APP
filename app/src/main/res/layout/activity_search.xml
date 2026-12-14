@@ -34,19 +34,19 @@
             <ListView android:id="@+id/map_station_list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:divider="@android:color/transparent" android:dividerHeight="6dp" android:clipToPadding="false" />
         </LinearLayout>
         <ListView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/station_list" android:padding="16dp" android:divider="@android:color/transparent" android:dividerHeight="12dp" android:background="@color/canvas" android:clipToPadding="false" />
-        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/recommend_panel" android:orientation="vertical" android:padding="16dp" android:background="@color/canvas">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/recommend_status" android:text="" android:textSize="16sp" android:textColor="@color/body" android:paddingBottom="12dp" />
-            <ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/recommend_scroll">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/recommend_cards" android:orientation="vertical" android:padding="2dp" android:clipToPadding="false">
-</LinearLayout>
-            </ScrollView>
-        </LinearLayout>
+        <ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/recommend_panel" android:background="@color/canvas" android:clipToPadding="false" android:paddingHorizontal="16dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/recommend_scroll" android:orientation="vertical" android:paddingTop="12dp" android:paddingBottom="16dp">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/recommend_status" android:text="" android:textSize="15sp" android:textColor="@color/body" android:paddingBottom="12dp" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/recommend_cards" android:orientation="vertical" android:padding="2dp" android:clipToPadding="false" />
+            </LinearLayout>
+        </ScrollView>
         <ProgressBar android:id="@+id/nearby_loading" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:contentDescription="충전소 조회 중" android:visibility="gone" />
     </FrameLayout>
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/selection" android:text="" android:textSize="12sp" android:textColor="@color/body" android:paddingHorizontal="12dp" />
     <LinearLayout android:id="@+id/search_navigation" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:padding="6dp" android:background="@color/surface" android:elevation="2dp">
-        <Button android:layout_width="0dp" android:layout_height="48dp" android:id="@+id/toggle_view" android:text="목록 보기" android:background="@drawable/control" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="12dp" android:layout_margin="2dp" android:layout_weight="1" />
-        <Button android:layout_width="0dp" android:layout_height="48dp" android:id="@+id/top_three" android:text="Top-3 추천" android:background="@drawable/control" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="12dp" android:layout_margin="2dp" android:layout_weight="1" />
-        <Button android:layout_width="0dp" android:layout_height="48dp" android:id="@+id/my_page" android:text="마이페이지" android:background="@drawable/control" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="12dp" android:layout_margin="2dp" android:layout_weight="1" />
+        <Button android:id="@+id/tab_map" android:text="지도" android:layout_width="0dp" android:layout_height="48dp" android:background="@drawable/tab" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="4dp" android:layout_margin="3dp" android:layout_weight="1" />
+        <Button android:id="@+id/toggle_view" android:text="목록" android:layout_width="0dp" android:layout_height="48dp" android:background="@drawable/tab" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="4dp" android:layout_margin="3dp" android:layout_weight="1" />
+        <Button android:id="@+id/top_three" android:text="Top-3 추천" android:layout_width="0dp" android:layout_height="48dp" android:background="@drawable/tab" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="4dp" android:layout_margin="3dp" android:layout_weight="1" />
+        <Button android:id="@+id/my_page" android:text="마이" android:layout_width="0dp" android:layout_height="48dp" android:background="@drawable/tab" android:textColor="@color/body" android:minWidth="48dp" android:paddingHorizontal="4dp" android:layout_margin="3dp" android:layout_weight="1" />
     </LinearLayout>
 </LinearLayout>

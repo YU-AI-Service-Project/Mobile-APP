@@ -17,6 +17,11 @@
         <item name="android:statusBarColor">@color/surface</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:buttonStyle">@style/WattUpButton</item>
+        <item name="android:textViewStyle">@style/WattUpText</item>
+    </style>
+    <!-- 한국어를 음절이 아니라 어절 단위로 줄바꿈해 "미확/인", "12월 12/일" 같은 끊김을 막는다(Android 13+). -->
+    <style name="WattUpText" parent="android:style/Widget.Material.Light.TextView">
+        <item name="android:lineBreakWordStyle">phrase</item>
     </style>
     <style name="WattUpButton" parent="android:style/Widget.Material.Light.Button">
         <item name="android:background">@drawable/control</item>
@@ -26,5 +31,6 @@
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:stateListAnimator">@null</item>
+        <item name="android:lineBreakWordStyle">phrase</item>
     </style>
 </resources>

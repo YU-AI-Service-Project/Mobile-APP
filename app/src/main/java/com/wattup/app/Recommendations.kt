@@ -1,6 +1,7 @@
 package com.wattup.app
 
-data class Recommendation(val row: StationRow, val detail: StationDetail, val reason: String, val rank: Int)
+data class Recommendation(val row: StationRow, val detail: StationDetail, val reason: String, val rank: Int,
+                          val etaSeconds: Int? = null, val roadDistanceM: Int? = null)
 data class Recommendations(val method: String, val items: List<Recommendation>, val totalCandidates: Int? = null, val warnings: List<String> = emptyList())
 
 internal fun Recommendations.at(now: Long, availableOnly: Boolean): Recommendations {
