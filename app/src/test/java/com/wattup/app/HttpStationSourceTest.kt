@@ -29,6 +29,24 @@ class HttpStationSourceTest {
             }
         }
 
+    @Test fun deviceClockBehindServerStillShowsFreshStatus() {
+        val skew = 20 * 60 * 1000L                      // 기기(에뮬레이터) 시계가 20분 늦음
+        fun api(serverDate: Long) = HttpStationSource("https://example.test/api", { clock - skew }) { url ->
+            object : HttpURLConnection(url) {
+                override fun connect() {}
+                override fun disconnect() {}
+                override fun usingProxy() = false
+                override fun getResponseCode() = 200
+                override fun getDate() = serverDate
+                override fun getInputStream() = ByteArrayInputStream(nearby.toByteArray())
+            }
+        }
+        val row = api(clock).nearby(point, filter).rows.single()
+        assertEquals(Availability.BUSY, row.status)
+        assertEquals(clock + 600000L - skew, row.expiresAt)        // 만료 시각은 기기 시계 기준으로 맞춘다
+        assertEquals(Availability.UNKNOWN, api(0).nearby(point, filter).rows.single().status)
+    }
+
     @Test fun etaRequestsAllowForServerRouteAndModelTimeouts() {
         val timeouts = mutableMapOf<String, Int>()
         val api = HttpStationSource("https://example.test/api", { clock }) { url ->

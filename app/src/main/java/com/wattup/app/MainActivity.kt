@@ -84,9 +84,17 @@ class MainActivity : Activity() {
     private var nearbyResult: NearbyResult? = null
     private var recommendationResult: Recommendations? = null
     private var favoritesTick: ((Long) -> Unit)? = null
+    private var lastSearchAt = 0L
     private val freshnessTick = object : Runnable {
         override fun run() {
-            if (guest) updateFreshness()
+            if (guest) {
+                // 관측은 10분 뒤 만료되므로, 화면을 켜 둔 동안 5분마다 자동으로 새로 받아 '정보 확인 필요'로 바뀌지 않게 한다
+                val point = confirmed
+                if (point != null && lastSearchAt > 0 && System.currentTimeMillis() - lastSearchAt >= AUTO_REFRESH_MS) {
+                    search(point)
+                }
+                updateFreshness()
+            }
             handler.postDelayed(this, 1000)
         }
     }
@@ -824,6 +832,7 @@ class MainActivity : Activity() {
     }
 
     private fun search(point: SearchPoint) {
+        lastSearchAt = System.currentTimeMillis()
         val moved = confirmed != null && confirmed != point
         val sameQuery = confirmed == point && requestedFilter == filter
         val delay = if (confirmed != null && !sameQuery) 180L else 0L
@@ -993,5 +1002,9 @@ class MainActivity : Activity() {
         placeWork.close()
         favoritesWork.close()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val AUTO_REFRESH_MS = 5 * 60 * 1000L
     }
 }
